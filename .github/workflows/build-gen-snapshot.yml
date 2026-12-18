@@ -1,0 +1,144 @@
+name: Build linux-arm64 gen_snapshot
+
+on:
+  workflow_dispatch:
+    inputs:
+      flutter_ref:
+        description: Flutter commit SHA, tag or branch matching your SDK
+        required: true
+        default: master
+      android_cpu:
+        description: Target Android CPU
+        required: true
+        default: arm64
+        type: choice
+        options:
+          - arm64
+          - arm
+          - x64
+          - riscv64
+      runtime_mode:
+        description: Runtime mode
+        required: true
+        default: release
+        type: choice
+        options:
+          - release
+          - profile
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 350
+    env:
+      DEPOT_TOOLS_UPDATE: "0"
+      FLUTTER_REPO: https://github.com/flutter/flutter.git
+    steps:
+      - name: Clean runner disk and install tools
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/share/swift /usr/local/share/powershell /usr/lib/jvm /usr/local/lib/android /usr/local/.ghcup /opt/hostedtoolcache
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zip unzip file pkg-config python3
+          df -h /
+
+      - name: Checkout builder repo
+        uses: actions/checkout@v7
+
+      - name: Fetch Flutter source
+        run: |
+          set -euo pipefail
+          git init flutter
+          cd flutter
+          git remote add origin "$FLUTTER_REPO"
+          git fetch --depth 1 origin "${{ inputs.flutter_ref }}"
+          git checkout FETCH_HEAD
+          test -f engine/src/build/toolchain/android/BUILD.gn
+          if ! grep -q 'host_dir = "linux-${host_cpu}"' engine/src/build/toolchain/android/BUILD.gn; then
+            echo "This Flutter ref predates PR 186917 and cannot build Android artifacts on linux-arm64."
+            echo "Use Flutter 3.47.0 or newer, or the exact commit of your SDK if it already contains PR 186917."
+            exit 1
+          fi
+
+      - name: Install depot_tools
+        run: |
+          git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$RUNNER_TEMP/depot_tools"
+          echo "$RUNNER_TEMP/depot_tools" >> "$GITHUB_PATH"
+
+      - name: Sync engine dependencies
+        working-directory: flutter
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/depot_tools:$PATH"
+          cp engine/scripts/standard.gclient .gclient
+          for attempt in 1 2 3; do
+            if gclient sync --no-history -D; then
+              break
+            fi
+            if [ "$attempt" = "3" ]; then
+              exit 1
+            fi
+            sleep 30
+          done
+          df -h /
+
+      - name: Apply PR 182552 patch
+        working-directory: flutter
+        run: |
+          set -euo pipefail
+          PATCH="$GITHUB_WORKSPACE/patches/linux-arm64-gen-snapshot.patch"
+          if git apply --check "$PATCH"; then
+            git apply "$PATCH"
+          elif grep -q 'linux-arm64.zip' engine/src/flutter/shell/platform/android/BUILD.gn; then
+            echo "Patch already present in this Flutter ref"
+          else
+            echo "Patch did not apply cleanly; continuing with raw gen_snapshot target"
+          fi
+
+      - name: Generate GN build files
+        working-directory: flutter/engine/src
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/depot_tools:$PATH"
+          python3 ./flutter/tools/gn --target-dir "ci/android_${{ inputs.runtime_mode }}_${{ inputs.android_cpu }}" --runtime-mode "${{ inputs.runtime_mode }}" --android --android-cpu "${{ inputs.android_cpu }}" --no-lto --no-prebuilt-dart-sdk
+
+      - name: Build gen_snapshot
+        working-directory: flutter/engine/src
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/depot_tools:$PATH"
+          OUT="out/ci/android_${{ inputs.runtime_mode }}_${{ inputs.android_cpu }}"
+          NINJA="../../third_party/ninja/ninja"
+          if [ ! -x "$NINJA" ]; then
+            NINJA="ninja"
+          fi
+          "$NINJA" -C "$OUT" -j 4 clang_arm64/gen_snapshot
+          file "$OUT/clang_arm64/gen_snapshot"
+          "$OUT/clang_arm64/gen_snapshot" --version
+
+      - name: Package artifact
+        working-directory: flutter/engine/src
+        run: |
+          set -euo pipefail
+          OUT="out/ci/android_${{ inputs.runtime_mode }}_${{ inputs.android_cpu }}"
+          NAME="android-${{ inputs.android_cpu }}-${{ inputs.runtime_mode }}-linux-arm64"
+          mkdir -p "$GITHUB_WORKSPACE/dist/$NAME"
+          cp "$OUT/clang_arm64/gen_snapshot" "$GITHUB_WORKSPACE/dist/$NAME/gen_snapshot"
+          chmod +x "$GITHUB_WORKSPACE/dist/$NAME/gen_snapshot"
+          cd "$GITHUB_WORKSPACE/dist/$NAME"
+          zip -9 "../$NAME.zip" gen_snapshot
+          cd "$GITHUB_WORKSPACE"
+          sha256sum "dist/$NAME/gen_snapshot" > "dist/$NAME.sha256"
+          ls -lh dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: gen-snapshot-${{ inputs.android_cpu }}-${{ inputs.runtime_mode }}-linux-arm64
+          path: |
+            dist/android-${{ inputs.android_cpu }}-${{ inputs.runtime_mode }}-linux-arm64.zip
+            dist/android-${{ inputs.android_cpu }}-${{ inputs.runtime_mode }}-linux-arm64/gen_snapshot
+            dist/android-${{ inputs.android_cpu }}-${{ inputs.runtime_mode }}-linux-arm64.sha256
+          if-no-files-found: error

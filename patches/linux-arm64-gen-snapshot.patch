@@ -1,0 +1,69 @@
+--- a/engine/src/flutter/shell/platform/android/BUILD.gn
++++ b/engine/src/flutter/shell/platform/android/BUILD.gn
+@@ -836,7 +836,9 @@
+       gen_snapshot_dest = "gen_snapshot.exe"
+     }
+ 
+-    if (host_os == "linux") {
++    if (host_os == "linux" && host_cpu == "arm64") {
++      output = "$android_zip_archive_dir/linux-arm64.zip"
++    } else if (host_os == "linux") {
+       output = "$android_zip_archive_dir/linux-x64.zip"
+     } else if (host_os == "mac") {
+       output = "$android_zip_archive_dir/darwin-x64.zip"
+@@ -877,7 +879,9 @@
+             "root_out_dir")
+     analyze_snapshot_path = "$analyze_snapshot_out_dir/$analyze_snapshot_bin"
+ 
+-    if (host_os == "linux") {
++    if (host_os == "linux" && host_cpu == "arm64") {
++      output = "$android_zip_archive_dir/analyze-snapshot-linux-arm64.zip"
++    } else if (host_os == "linux") {
+       output = "$android_zip_archive_dir/analyze-snapshot-linux-x64.zip"
+     } else if (host_os == "mac") {
+       output = "$android_zip_archive_dir/analyze-snapshot-darwin-x64.zip"
+--- a/packages/flutter_tools/lib/src/flutter_cache.dart
++++ b/packages/flutter_tools/lib/src/flutter_cache.dart
+@@ -411,10 +411,11 @@
+ 
+   @override
+   List<List<String>> getBinaryDirs() {
++    final String linuxArch = cache.getHostPlatformArchName();
+     return <List<String>>[
+       if (cache.includeAllPlatforms) ...<List<String>>[
+         ..._osxBinaryDirs,
+-        ..._linuxBinaryDirs,
++        ..._linuxBinaryDirs(linuxArch),
+         ..._windowsBinaryDirs,
+         ..._dartSdks,
+       ] else if (_platform.isWindows)
+@@ -422,7 +423,7 @@
+       else if (_platform.isMacOS)
+         ..._osxBinaryDirs
+       else if (_platform.isLinux)
+-        ..._linuxBinaryDirs,
++        ..._linuxBinaryDirs(linuxArch),
+     ];
+   }
+ 
+@@ -1006,13 +1007,13 @@
+   <String>['android-x64-release/darwin-x64', 'android-x64-release/darwin-x64.zip'],
+ ];
+ 
+-const _linuxBinaryDirs = <List<String>>[
+-  <String>['android-arm-profile/linux-x64', 'android-arm-profile/linux-x64.zip'],
+-  <String>['android-arm-release/linux-x64', 'android-arm-release/linux-x64.zip'],
+-  <String>['android-arm64-profile/linux-x64', 'android-arm64-profile/linux-x64.zip'],
+-  <String>['android-arm64-release/linux-x64', 'android-arm64-release/linux-x64.zip'],
+-  <String>['android-x64-profile/linux-x64', 'android-x64-profile/linux-x64.zip'],
+-  <String>['android-x64-release/linux-x64', 'android-x64-release/linux-x64.zip'],
++List<List<String>> _linuxBinaryDirs(String arch) => <List<String>>[
++  <String>['android-arm-profile/linux-$arch', 'android-arm-profile/linux-$arch.zip'],
++  <String>['android-arm-release/linux-$arch', 'android-arm-release/linux-$arch.zip'],
++  <String>['android-arm64-profile/linux-$arch', 'android-arm64-profile/linux-$arch.zip'],
++  <String>['android-arm64-release/linux-$arch', 'android-arm64-release/linux-$arch.zip'],
++  <String>['android-x64-profile/linux-$arch', 'android-x64-profile/linux-$arch.zip'],
++  <String>['android-x64-release/linux-$arch', 'android-x64-release/linux-$arch.zip'],
+ ];
+ 
+ const _windowsBinaryDirs = <List<String>>[
