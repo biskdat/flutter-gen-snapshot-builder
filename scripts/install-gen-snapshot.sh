@@ -65,11 +65,11 @@ install_tools() {
   if is_termux; then
     if command -v pkg >/dev/null 2>&1; then
       pkg update -y >/dev/null 2>&1 || true
-      install_available git curl unzip tar xz-utils aapt2 android-sdk android-sdk-build-tools android-sdk-platform-tools
+      install_available git curl unzip tar xz-utils aapt2 aapt android-sdk android-sdk-build-tools android-sdk-platform-tools
     fi
   elif command -v apt-get >/dev/null 2>&1; then
     $SUDO apt-get update -y
-    install_available git curl unzip tar xz-utils aapt2 android-sdk android-sdk-build-tools android-sdk-platform-tools
+    install_available git curl unzip tar xz-utils aapt2 aapt android-sdk android-sdk-build-tools android-sdk-platform-tools
   else
     echo "未检测到apt-get或pkg，跳过系统包安装"
   fi
@@ -200,8 +200,18 @@ ensure_aapt2() {
     if command -v pkg >/dev/null 2>&1; then
       pkg install -y aapt2
     fi
-  elif command -v apt-get >/dev/null 2>&1 && package_exists aapt2; then
-    $SUDO apt-get install -y aapt2
+  elif command -v apt-get >/dev/null 2>&1; then
+    local pkg
+    for pkg in aapt2 aapt; do
+      if package_exists "$pkg"; then
+        $SUDO apt-get install -y "$pkg"
+        p="$(find_aapt2 || true)"
+        if [ -n "$p" ]; then
+          printf '%s\n' "$p"
+          return 0
+        fi
+      fi
+    done
   fi
   p="$(find_aapt2 || true)"
   if [ -z "$p" ]; then
