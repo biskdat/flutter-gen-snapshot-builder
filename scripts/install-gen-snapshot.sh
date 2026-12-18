@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ "$#" -lt 2 ]; then
-  echo "用法: $0 <FLUTTER_ROOT> <gen_snapshot_zip> [android_cpu] [runtime_mode]"
+SNAPSHOT_URL="${SNAPSHOT_URL:-http://39.106.47.135:10000/share/rpdpuf}"
+
+if [ "$#" -lt 1 ]; then
+  echo "用法: $0 <FLUTTER_ROOT> [gen_snapshot_zip或URL] [android_cpu] [runtime_mode]"
+  echo "默认snapshot地址: $SNAPSHOT_URL"
   echo "环境变量: FLUTTER_VERSION=stable FLUTTER_REPO=https://github.com/flutter/flutter.git ANDROID_HOME=... CMDLINE_TOOLS_URL=..."
   exit 1
 fi
 
 FLUTTER_ROOT="$1"
-ZIP_PATH="$2"
+ZIP_SOURCE="${2:-$SNAPSHOT_URL}"
 ANDROID_CPU="${3:-arm64}"
 RUNTIME_MODE="${4:-release}"
 FLUTTER_VERSION="${FLUTTER_VERSION:-stable}"
@@ -17,11 +20,6 @@ CMDLINE_TOOLS_URL="${CMDLINE_TOOLS_URL:-https://dl.google.com/android/repository
 ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
 export ANDROID_HOME
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
-
-if [ ! -f "$ZIP_PATH" ]; then
-  echo "找不到压缩包 $ZIP_PATH"
-  exit 1
-fi
 
 SUDO=""
 if [ "$(id -u)" -ne 0 ] && [ -z "${TERMUX_VERSION:-}" ]; then
@@ -264,6 +262,17 @@ mkdir -p "$ENGINE_DIR"
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
+
+if [ -f "$ZIP_SOURCE" ]; then
+  ZIP_PATH="$ZIP_SOURCE"
+elif [[ "$ZIP_SOURCE" == http://* || "$ZIP_SOURCE" == https://* ]]; then
+  ZIP_PATH="$TMP_DIR/snapshot.zip"
+  echo "下载gen_snapshot: $ZIP_SOURCE"
+  curl -fL --retry 3 -o "$ZIP_PATH" "$ZIP_SOURCE"
+else
+  echo "找不到压缩包 $ZIP_SOURCE"
+  exit 1
+fi
 
 unzip -o "$ZIP_PATH" -d "$TMP_DIR" >/dev/null
 if [ ! -f "$TMP_DIR/gen_snapshot" ]; then
