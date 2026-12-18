@@ -1,25 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SNAPSHOT_URL="${SNAPSHOT_URL:-http://39.106.47.135:10000/share/rpdpuf}"
+SNAPSHOT_URL="http://39.106.47.135:10000/share/rpdpuf"
+FLUTTER_VERSION="stable"
+FLUTTER_REPO="https://github.com/flutter/flutter.git"
+CMDLINE_TOOLS_URL="https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip"
+ANDROID_HOME="$HOME/Android/Sdk"
+export FLUTTER_VERSION
+export FLUTTER_REPO
+export CMDLINE_TOOLS_URL
+export ANDROID_HOME
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
 
-if [ "$#" -lt 1 ]; then
-  echo "用法: $0 <FLUTTER_ROOT> [gen_snapshot_zip或URL] [android_cpu] [runtime_mode]"
-  echo "默认snapshot地址: $SNAPSHOT_URL"
-  echo "环境变量: FLUTTER_VERSION=stable FLUTTER_REPO=https://github.com/flutter/flutter.git ANDROID_HOME=... CMDLINE_TOOLS_URL=..."
-  exit 1
-fi
-
-FLUTTER_ROOT="$1"
+FLUTTER_ROOT="${1:-$HOME/flutter}"
 ZIP_SOURCE="${2:-$SNAPSHOT_URL}"
 ANDROID_CPU="${3:-arm64}"
 RUNTIME_MODE="${4:-release}"
-FLUTTER_VERSION="${FLUTTER_VERSION:-stable}"
-FLUTTER_REPO="${FLUTTER_REPO:-https://github.com/flutter/flutter.git}"
-CMDLINE_TOOLS_URL="${CMDLINE_TOOLS_URL:-https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip}"
-ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
-export ANDROID_HOME
-export ANDROID_SDK_ROOT="$ANDROID_HOME"
+
+echo "Flutter目录: $FLUTTER_ROOT"
+echo "snapshot地址: $ZIP_SOURCE"
 
 SUDO=""
 if [ "$(id -u)" -ne 0 ] && [ -z "${TERMUX_VERSION:-}" ]; then
