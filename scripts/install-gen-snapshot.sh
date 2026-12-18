@@ -3,7 +3,7 @@ set -euo pipefail
 
 if [ "$#" -lt 2 ]; then
   echo "用法: $0 <FLUTTER_ROOT> <gen_snapshot_zip> [android_cpu] [runtime_mode]"
-  echo "环境变量: FLUTTER_VERSION=stable FLUTTER_REPO=https://github.com/flutter/flutter.git"
+  echo "环境变量: FLUTTER_VERSION=stable FLUTTER_REPO=https://github.com/flutter/flutter.git ANDROID_HOME=... CMDLINE_TOOLS_URL=..."
   exit 1
 fi
 
@@ -13,6 +13,10 @@ ANDROID_CPU="${3:-arm64}"
 RUNTIME_MODE="${4:-release}"
 FLUTTER_VERSION="${FLUTTER_VERSION:-stable}"
 FLUTTER_REPO="${FLUTTER_REPO:-https://github.com/flutter/flutter.git}"
+CMDLINE_TOOLS_URL="${CMDLINE_TOOLS_URL:-https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip}"
+ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+export ANDROID_HOME
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
 
 if [ ! -f "$ZIP_PATH" ]; then
   echo "找不到压缩包 $ZIP_PATH"
@@ -71,6 +75,67 @@ install_tools() {
   fi
 }
 
+ensure_java() {
+  if command -v java >/dev/null 2>&1; then
+    return 0
+  fi
+  local pkg
+  if is_termux; then
+    for pkg in openjdk-21 openjdk-17; do
+      if package_exists "$pkg"; then
+        pkg install -y "$pkg"
+        return 0
+      fi
+    done
+  elif command -v apt-get >/dev/null 2>&1; then
+    for pkg in openjdk-21-jdk-headless openjdk-17-jdk-headless openjdk-21 openjdk-17; do
+      if package_exists "$pkg"; then
+        $SUDO apt-get install -y "$pkg"
+        return 0
+      fi
+    done
+  fi
+  echo "未找到可用JDK，无法运行sdkmanager"
+  return 1
+}
+
+ensure_sdkmanager() {
+  if command -v sdkmanager >/dev/null 2>&1 && sdkmanager --version >/dev/null 2>&1; then
+    return 0
+  fi
+  ensure_java
+  local work
+  work="$(mktemp -d)"
+  local zip="$work/cmdline-tools.zip"
+  mkdir -p "$ANDROID_HOME/cmdline-tools"
+  curl -fL --retry 3 -o "$zip" "$CMDLINE_TOOLS_URL"
+  unzip -q "$zip" -d "$work"
+  rm -rf "$ANDROID_HOME/cmdline-tools/latest"
+  mv "$work/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+  rm -rf "$work"
+
+  local wrapper_dir
+  if is_termux; then
+    wrapper_dir="$PREFIX/bin"
+  else
+    wrapper_dir="/usr/local/bin"
+  fi
+  mkdir -p "$wrapper_dir" 2>/dev/null || true
+  if is_termux || [ "$(id -u)" -eq 0 ]; then
+    printf '#!/usr/bin/env bash\nexec "%s/cmdline-tools/latest/bin/sdkmanager" "$@"\n' "$ANDROID_HOME" > "$wrapper_dir/sdkmanager"
+    chmod +x "$wrapper_dir/sdkmanager"
+  else
+    printf '#!/usr/bin/env bash\nexec "%s/cmdline-tools/latest/bin/sdkmanager" "$@"\n' "$ANDROID_HOME" | $SUDO tee "$wrapper_dir/sdkmanager" >/dev/null
+    $SUDO chmod +x "$wrapper_dir/sdkmanager"
+  fi
+
+  if ! sdkmanager --version >/dev/null 2>&1; then
+    echo "sdkmanager安装失败"
+    return 1
+  fi
+  echo "已安装sdkmanager: $wrapper_dir/sdkmanager"
+}
+
 ensure_flutter() {
   if [ ! -x "$FLUTTER_ROOT/bin/flutter" ]; then
     if [ -d "$FLUTTER_ROOT" ] && [ -n "$(ls -A "$FLUTTER_ROOT" 2>/dev/null || true)" ]; then
@@ -92,22 +157,30 @@ ensure_flutter() {
   "$FLUTTER_ROOT/bin/flutter" --version >/dev/null
 }
 
+aapt2_works() {
+  [ -n "$1" ] && [ -x "$1" ] && "$1" version >/dev/null 2>&1
+}
+
 find_aapt2() {
   local p
+  if [ -n "${AAPT2_PATH:-}" ] && aapt2_works "$AAPT2_PATH"; then
+    printf '%s\n' "$AAPT2_PATH"
+    return 0
+  fi
   p="$(command -v aapt2 2>/dev/null || true)"
-  if [ -n "$p" ] && [ -x "$p" ]; then
+  if aapt2_works "$p"; then
     printf '%s\n' "$p"
     return 0
   fi
   local root cand
-  for root in "${PREFIX:-}" "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "/usr/lib/android-sdk" "/opt/android-sdk" "/opt/android" "$HOME/Android/Sdk"; do
+  for root in "${PREFIX:-}" "/data/data/com.termux/files/usr" "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "/usr/lib/android-sdk" "/opt/android-sdk" "/opt/android" "$HOME/Android/Sdk"; do
     [ -n "$root" ] || continue
-    if [ -x "$root/bin/aapt2" ]; then
+    if aapt2_works "$root/bin/aapt2"; then
       printf '%s\n' "$root/bin/aapt2"
       return 0
     fi
     for cand in "$root"/build-tools/*/aapt2; do
-      if [ -x "$cand" ]; then
+      if aapt2_works "$cand"; then
         printf '%s\n' "$cand"
         return 0
       fi
@@ -116,17 +189,41 @@ find_aapt2() {
   return 1
 }
 
+ensure_aapt2() {
+  local p
+  p="$(find_aapt2 || true)"
+  if [ -n "$p" ]; then
+    printf '%s\n' "$p"
+    return 0
+  fi
+  if is_termux; then
+    if command -v pkg >/dev/null 2>&1; then
+      pkg install -y aapt2
+    fi
+  elif command -v apt-get >/dev/null 2>&1 && package_exists aapt2; then
+    $SUDO apt-get install -y aapt2
+  fi
+  p="$(find_aapt2 || true)"
+  if [ -z "$p" ]; then
+    echo "没有可用的aapt2，请在Termux中执行pkg install aapt2，或设置AAPT2_PATH指向可执行的aapt2"
+    return 1
+  fi
+  printf '%s\n' "$p"
+}
+
 patch_templates() {
   local aapt2_path="$1"
   local templates="$FLUTTER_ROOT/packages/flutter_tools/templates"
   if [ ! -d "$templates" ]; then
     echo "未找到Flutter模板目录 $templates"
-    return 0
+    return 1
   fi
   local line="android.aapt2FromMavenOverride=$aapt2_path"
+  local count=0
   local f
   while IFS= read -r f; do
     [ -n "$f" ] || continue
+    count=$((count + 1))
     if grep -q '^android\.aapt2FromMavenOverride=' "$f"; then
       sed -i "s|^android\.aapt2FromMavenOverride=.*|$line|" "$f"
     else
@@ -137,18 +234,20 @@ patch_templates() {
     fi
     echo "已更新模板 $f"
   done < <(find "$templates" -type f -name 'gradle.properties.tmpl' | sort)
+  if [ "$count" -eq 0 ]; then
+    echo "未找到gradle.properties.tmpl"
+    return 1
+  fi
 }
 
 install_tools
 ensure_flutter
+ensure_sdkmanager
 
-AAPT2_PATH="$(find_aapt2 || true)"
-if [ -n "$AAPT2_PATH" ]; then
-  echo "使用aapt2: $AAPT2_PATH"
-  patch_templates "$AAPT2_PATH"
-else
-  echo "未找到aapt2，跳过模板中的aapt2FromMavenOverride设置"
-fi
+AAPT2_PATH="$(ensure_aapt2)"
+echo "使用aapt2: $AAPT2_PATH"
+patch_templates "$AAPT2_PATH"
+"$FLUTTER_ROOT/bin/flutter" config --android-sdk "$ANDROID_HOME" >/dev/null 2>&1 || true
 
 ENGINE_DIR="$FLUTTER_ROOT/bin/cache/artifacts/engine"
 mkdir -p "$ENGINE_DIR"
