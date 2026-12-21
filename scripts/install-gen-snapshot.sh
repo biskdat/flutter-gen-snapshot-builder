@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SNAPSHOT_URL="http://39.106.47.135:10000/share/rpdpuf"
-FLUTTER_VERSION="stable"
+SNAPSHOT_URL="http://39.106.47.135:10000/share/lducgg"
+FLUTTER_VERSION="3.50.3"
 FLUTTER_REPO="https://github.com/flutter/flutter.git"
 CMDLINE_TOOLS_URL="https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip"
 ANDROID_HOME="$HOME/Android/Sdk"
@@ -12,7 +12,16 @@ export CMDLINE_TOOLS_URL
 export ANDROID_HOME
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 
-FLUTTER_ROOT="${1:-$HOME/flutter}"
+if [ "$#" -ge 1 ]; then
+  FLUTTER_ROOT="$1"
+else
+  FLUTTER_BIN="$(command -v flutter 2>/dev/null || true)"
+  if [ -n "$FLUTTER_BIN" ]; then
+    FLUTTER_ROOT="$(cd "$(dirname "$(readlink -f "$FLUTTER_BIN")")/.." && pwd)"
+  else
+    FLUTTER_ROOT="$HOME/flutter"
+  fi
+fi
 ZIP_SOURCE="${2:-$SNAPSHOT_URL}"
 ANDROID_CPU="${3:-arm64}"
 RUNTIME_MODE="${4:-release}"
@@ -303,3 +312,9 @@ fi
 cp "$STAMP_FILE" "$FLUTTER_ROOT/bin/cache/android-sdk.stamp"
 
 echo "已安装到 $DEST_DIR/gen_snapshot"
+if [ -f "$FLUTTER_ROOT/bin/internal/engine.version" ]; then
+  ACTUAL_ENGINE="$(tr -d '\r\n' < "$FLUTTER_ROOT/bin/internal/engine.version")"
+  if [ "$ACTUAL_ENGINE" != "95122026668d749d712dbdb069255e7385e5029f" ]; then
+    echo "警告: 当前Flutter引擎版本是$ACTUAL_ENGINE，与snapshot对应的3.50.3引擎不匹配，可能无法正常启动"
+  fi
+fi
