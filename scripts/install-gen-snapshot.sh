@@ -256,6 +256,22 @@ patch_templates() {
   fi
 }
 
+patch_project_properties() {
+  local aapt2_path="$1"
+  local file="android/gradle.properties"
+  [ -f "$file" ] || return 0
+  local line="android.aapt2FromMavenOverride=$aapt2_path"
+  if grep -q '^android\.aapt2FromMavenOverride=' "$file"; then
+    sed -i "s|^android\.aapt2FromMavenOverride=.*|$line|" "$file"
+  else
+    if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then
+      printf '\n' >> "$file"
+    fi
+    printf '%s\n' "$line" >> "$file"
+  fi
+  echo "已更新项目配置 $file"
+}
+
 install_tools
 ensure_flutter
 ensure_sdkmanager
@@ -263,6 +279,7 @@ ensure_sdkmanager
 AAPT2_PATH="$(ensure_aapt2)"
 echo "使用aapt2: $AAPT2_PATH"
 patch_templates "$AAPT2_PATH"
+patch_project_properties "$AAPT2_PATH"
 "$FLUTTER_ROOT/bin/flutter" config --android-sdk "$ANDROID_HOME" >/dev/null 2>&1 || true
 
 ENGINE_DIR="$FLUTTER_ROOT/bin/cache/artifacts/engine"
